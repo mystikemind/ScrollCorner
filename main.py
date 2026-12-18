@@ -1,7 +1,7 @@
 """
 ScrollCorner Automated News Pipeline
 =====================================
-Fetches news → Rewrites with AI → Commits JSON to scrollcorner-site repo → Vercel deploys
+Fetches news → Rewrites with AI → Commits JSON to scrollcorner-site repo → Cloudflare Workers deploys
 Runs automatically every 3 hours via GitHub Actions
 """
 import os
@@ -19,25 +19,25 @@ from twitter_poster import post_articles
 ARTICLES_PER_CATEGORY = 3  # Articles to fetch per category per run
 DISCOVER_PER_RUN = 3       # How many articles to also tag as "Discover"
 TRACKING_FILE = 'published_urls.json'
-MAX_TRACKED = 1000         # Max URLs to keep in history
+MAX_TRACKED = 3000         # Fingerprints to keep (~10 days at 8 runs/day, > 7-day article retention)
 
 def normalize(text):
     """Normalize a URL or title for dedup comparison."""
-    import re
     return re.sub(r'[^a-z0-9]', '', text.lower())
 
 def load_published():
-    """Load set of published URL/title fingerprints."""
+    """Load published URL/title fingerprints as an ordered list (oldest first)."""
     if os.path.exists(TRACKING_FILE):
         with open(TRACKING_FILE) as f:
             data = json.load(f)
-            return set(data) if isinstance(data, list) else set(data.get('seen', []))
-    return set()
+            items = data if isinstance(data, list) else data.get('seen', [])
+            return list(dict.fromkeys(items))  # de-dupe, keep order
+    return []
 
 def save_published(seen):
-    """Save tracking set, capped at MAX_TRACKED."""
+    """Save tracking list, keeping only the newest MAX_TRACKED entries."""
     with open(TRACKING_FILE, 'w') as f:
-        json.dump(list(seen)[-MAX_TRACKED:], f, indent=2)
+        json.dump(seen[-MAX_TRACKED:], f, indent=2)
 
 def check_env_vars():
     """Verify all required environment variables are set."""
@@ -59,7 +59,8 @@ def run_pipeline():
     check_env_vars()
 
     # Step 2: Load published fingerprints (URLs + title hashes)
-    published = load_published()
+    published_list = load_published()
+    published = set(published_list)
     print(f'\n🔍 Tracking {len(published)} published fingerprints')
 
     # Step 3: Fetch news
@@ -128,17 +129,17 @@ def run_pipeline():
         article['discover'] = True
     print(f'🔎 Tagged {len(discover_picks)} articles for Discover section')
 
-    # Step 7: Publish (commit JSON to site repo → Vercel deploys)
+    # Step 7: Publish (commit JSON to site repo → Cloudflare deploys)
     print('\n📤 Step 3: Publishing to ScrollCorner...')
     pub_results, failed = publish_all(written_articles)
 
     # Step 8: Save URL + title fingerprints for all newly processed articles
     for a in new_articles:
-        if a.get('url'):
-            published.add(normalize(a['url']))
-        if a.get('title'):
-            published.add(normalize(a['title']))
-    save_published(published)
+        for key in (normalize(a.get('url', '')), normalize(a.get('title', ''))):
+            if key and key not in published:
+                published.add(key)
+                published_list.append(key)
+    save_published(published_list)
 
     # Step 9: Post to Twitter/X
     if pub_results:

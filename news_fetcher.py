@@ -36,11 +36,11 @@ def _safe_image(url, category):
         return FALLBACK_IMAGES.get(category, '')
     if any(d in url for d in BLOCKED_DOMAINS):
         return FALLBACK_IMAGES.get(category, '')
-    # BBC ace/* and branded_news/* = watermark/logo baked in → skip
-    if 'ichef.bbci.co.uk/ace/' in url or '/branded_news/' in url:
+    # BBC branded_news/* = BBC logo baked in → skip
+    if '/branded_news/' in url:
         return FALLBACK_IMAGES.get(category, '')
-    # BBC news: upgrade to 1024px
-    url = re.sub(r'(ichef\.bbci\.co\.uk/news)/\d+/', r'\1/1024/', url)
+    # BBC news/ and ace/standard/ (BBC's current clean image path): upgrade to 1024px
+    url = re.sub(r'(ichef\.bbci\.co\.uk/(?:news|ace/standard))/\d+/', r'\1/1024/', url)
     return url
 
 # Primary RSS feeds per category
@@ -57,7 +57,6 @@ WORLD_NEWS_FEEDS = [
     'https://feeds.bbci.co.uk/news/world/rss.xml',           # BBC World
     'https://www.aljazeera.com/xml/rss/all.xml',              # Al Jazeera
     'https://rss.dw.com/rdf/rss-en-world',                    # Deutsche Welle
-    'https://feeds.reuters.com/reuters/worldNews',             # Reuters World
     'https://www.theguardian.com/world/rss',                   # The Guardian
 ]
 
@@ -205,8 +204,8 @@ def _parse_rss(feed_url, category, count=12):
                 raw_image = enclosure.get('url', '')
             else:
                 raw_image = ''
-            # Skip BBC branded/watermark images (ace/ = InDepth, branded_news/ = BBC News logo)
-            if 'ichef.bbci.co.uk/ace/' in raw_image or '/branded_news/' in raw_image:
+            # Skip BBC branded images (branded_news/ = BBC News logo baked in)
+            if '/branded_news/' in raw_image:
                 continue
             # Skip articles with no real image
             if not raw_image:
